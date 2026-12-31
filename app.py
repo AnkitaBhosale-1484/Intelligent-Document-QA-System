@@ -1,3 +1,4 @@
+
 # ============================================================
 #                 Ankita Bhosale
 # Project Name : Intelligent Document Question Answering System
@@ -7,10 +8,9 @@
 # Date         : 15/11/2026
 #
 # Description  :
-# This project allows the user to upload a PDF document and ask
-# questions based on its content. The system uses RAG architecture,
-# FAISS vector database, Sentence Transformers embeddings, and a
-# local LLM through Ollama to generate context-aware answers.
+# PDF Question Answering System using RAG, FAISS,
+# Sentence Transformers, Groq API and Ollama.
+# Groq works directly without local Ollama installation.
 # ============================================================
 
 import streamlit as st
@@ -18,48 +18,63 @@ import PyPDF2
 import faiss
 import numpy as np
 import requests
+import os
+import re
 
 from sentence_transformers import SentenceTransformer
 
 
 # ============================================================
-# Function Name : extract_text_from_pdf
-# Description   : Extracts readable text from uploaded PDF file.
-# Input         : Uploaded PDF file object
-# Output        : Extracted text as string
+# STREAMLIT PAGE CONFIGURATION
+# ============================================================
+
+st.set_page_config(
+    page_title="Ankita Bhosale | Intelligent Document QA System",
+    page_icon="📄",
+    layout="wide"
+)
+
+
+# ============================================================
+# FUNCTION 1: EXTRACT TEXT FROM PDF
 # ============================================================
 
 def extract_text_from_pdf(pdf_file):
+
     text = ""
 
     try:
+
         pdf_reader = PyPDF2.PdfReader(pdf_file)
 
         for page_number, page in enumerate(pdf_reader.pages):
+
             page_text = page.extract_text()
 
             if page_text:
                 text += page_text + "\n"
 
     except Exception as e:
+
         st.error(f"Error while reading PDF: {e}")
 
     return text
 
 
 # ============================================================
-# Function Name : split_text_into_chunks
-# Description   : Splits large PDF text into smaller overlapping chunks.
-# Input         : Text, chunk size, overlap size
-# Output        : List of text chunks
+# FUNCTION 2: SPLIT TEXT INTO CHUNKS
 # ============================================================
 
 def split_text_into_chunks(text, chunk_size=500, overlap=100):
+
     chunks = []
+
     start = 0
 
     while start < len(text):
+
         end = start + chunk_size
+
         chunk = text[start:end]
 
         if chunk.strip():
@@ -71,25 +86,21 @@ def split_text_into_chunks(text, chunk_size=500, overlap=100):
 
 
 # ============================================================
-# Function Name : load_embedding_model
-# Description   : Loads Sentence Transformer model only once.
-# Input         : None
-# Output        : SentenceTransformer model object
+# FUNCTION 3: LOAD EMBEDDING MODEL
 # ============================================================
 
 @st.cache_resource
 def load_embedding_model():
+
     return SentenceTransformer("all-MiniLM-L6-v2")
 
 
 # ============================================================
-# Function Name : create_vector_database
-# Description   : Converts chunks into embeddings and stores them in FAISS.
-# Input         : Text chunks and embedding model
-# Output        : FAISS index and embeddings
+# FUNCTION 4: CREATE FAISS VECTOR DATABASE
 # ============================================================
 
 def create_vector_database(chunks, embedding_model):
+
     embeddings = embedding_model.encode(chunks)
 
     embeddings = np.array(embeddings).astype("float32")
@@ -104,39 +115,49 @@ def create_vector_database(chunks, embedding_model):
 
 
 # ============================================================
-# Function Name : search_relevant_chunks
-# Description   : Retrieves top matching PDF chunks for user question.
-# Input         : Question, chunks, FAISS index, embedding model, top_k
-# Output        : List of relevant chunks
+# FUNCTION 5: SEARCH RELEVANT CHUNKS
 # ============================================================
 
-def search_relevant_chunks(question, chunks, index, embedding_model, top_k=3):
+def search_relevant_chunks(
+    question,
+    chunks,
+    index,
+    embedding_model,
+    top_k=3
+):
+
     question_embedding = embedding_model.encode([question])
-    question_embedding = np.array(question_embedding).astype("float32")
+
+    question_embedding = np.array(
+        question_embedding
+    ).astype("float32")
 
     number_of_results = min(top_k, len(chunks))
-    distances, indices = index.search(question_embedding, number_of_results)
+
+    distances, indices = index.search(
+        question_embedding,
+        number_of_results
+    )
 
     relevant_chunks = []
 
     for i in indices[0]:
+
         if 0 <= i < len(chunks):
+
             relevant_chunks.append(chunks[i])
 
     return relevant_chunks
 
 
-
-
-
-
-import re
+# ============================================================
+# FUNCTION 6: CHECK DEFINITION IN CONTEXT
+# ============================================================
 
 def check_definition_in_context(question, context):
 
     question_lower = question.lower().strip()
 
-    # Identify simple definition questions
     patterns = [
         r"what is\s+(.+?)\??$",
         r"define\s+(.+?)\??$",
@@ -144,24 +165,42 @@ def check_definition_in_context(question, context):
     ]
 
     for pattern in patterns:
+
         match = re.match(pattern, question_lower)
 
         if match:
+
             subject = match.group(1).strip()
-            subject = re.sub(r"^(a|an|the)\s+", "", subject)
+
+            subject = re.sub(
+                r"^(a|an|the)\s+",
+                "",
+                subject
+            )
+
             subject = subject.rstrip("?.")
 
             if not subject:
                 return True
 
-            # Check whether context explicitly defines the subject
             definition_patterns = [
-                rf"\b{re.escape(subject)}\b\s+(is|means|refers to|stands for)\b",
-                rf"\b{re.escape(subject)}\b\s*[:\-]\s*(a|an|the)\b"
+
+                rf"\b{re.escape(subject)}\b\s+"
+                rf"(is|means|refers to|stands for)\b",
+
+                rf"\b{re.escape(subject)}\b\s*[:\-]\s*"
+                rf"(a|an|the)\b"
+
             ]
 
             for definition_pattern in definition_patterns:
-                if re.search(definition_pattern, context, re.IGNORECASE):
+
+                if re.search(
+                    definition_pattern,
+                    context,
+                    re.IGNORECASE
+                ):
+
                     return True
 
             return False
@@ -170,18 +209,20 @@ def check_definition_in_context(question, context):
 
 
 # ============================================================
-# Function Name : ask_llm
-# Description   : Sends context and question to local LLM using Ollama.
-# Input         : User question and retrieved context
-# Output        : Answer generated by LLM
+# FUNCTION 7: OLLAMA LOCAL LLM
+# Original function preserved.
+# Ollama is optional.
 # ============================================================
 
 def ask_llm(question, context):
+
     prompt = f"""
-You are an intelligent document question answering assistant created by Ankita Bhosale.
+You are an intelligent document question answering assistant
+created by Ankita Bhosale.
 
 Project:
-Intelligent Document Question Answering System using RAG and Large Language Models.
+Intelligent Document Question Answering System using RAG
+and Large Language Models.
 
 Instructions:
 1. Answer only from the given context.
@@ -203,100 +244,276 @@ Answer:
     url = "http://localhost:11434/api/generate"
 
     payload = {
+
         "model": "llama3.2:1b",
+
         "prompt": prompt,
+
         "stream": False
+
     }
 
     try:
-        response = requests.post(url, json=payload, timeout=120)
+
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=120
+        )
+
         response.raise_for_status()
 
         result = response.json()
+
         return result["response"]
 
     except requests.exceptions.ConnectionError:
-        return "Ollama is not running. Please start Ollama and run: ollama run llama3"
+
+        return (
+            "Ollama is not running. "
+            "Please start Ollama and run: "
+            "ollama run llama3.2:1b"
+        )
 
     except requests.exceptions.Timeout:
+
         return "The request to Ollama timed out. Please try again."
 
     except Exception as e:
-        return f"Error while communicating with LLM: {e}"
+
+        return f"Error while communicating with Ollama: {e}"
 
 
 # ============================================================
-# Function Name : show_project_flow
-# Description   : Displays RAG project flow on Streamlit UI.
-# Input         : None
-# Output        : None
+# FUNCTION 8: GROQ CLOUD API
+# Generates answers directly using Groq API.
+# Ollama installation is NOT required.
+# ============================================================
+
+def ask_groq(question, context):
+
+    prompt = f"""
+You are an intelligent document question answering assistant
+created by Ankita Bhosale.
+
+Project:
+Intelligent Document Question Answering System using RAG
+and Large Language Models.
+
+Instructions:
+
+1. Answer only from the given PDF context.
+2. Do not use outside knowledge.
+3. If the answer is not present in the context, say:
+   "I could not find the answer in the uploaded PDF."
+4. Give clear and simple explanations.
+5. Use bullet points wherever necessary.
+6. Answer according to the user's question.
+
+Context:
+{context}
+
+Question:
+{question}
+
+Answer:
+"""
+
+    # --------------------------------------------------------
+    # READ GROQ API KEY
+    # --------------------------------------------------------
+
+    try:
+
+        api_key = st.secrets.get("GROQ_API_KEY", "")
+
+    except Exception:
+
+        api_key = ""
+
+    if not api_key:
+
+        api_key = os.environ.get("GROQ_API_KEY", "")
+
+    if not api_key:
+
+        return (
+            "Groq API Key not found. "
+            "Please configure GROQ_API_KEY in secrets.toml."
+        )
+
+    # --------------------------------------------------------
+    # GROQ API ENDPOINT
+    # --------------------------------------------------------
+
+    url = "https://api.groq.com/openai/v1/chat/completions"
+
+    headers = {
+
+        "Authorization": f"Bearer {api_key}",
+
+        "Content-Type": "application/json"
+
+    }
+
+    # --------------------------------------------------------
+    # GROQ MODEL PAYLOAD
+    # --------------------------------------------------------
+
+    payload = {
+
+        "model": "openai/gpt-oss-120b",
+
+        "messages": [
+
+            {
+                "role": "system",
+                "content": (
+                    "You are a document question answering assistant. "
+                    "Answer using only the supplied PDF context. "
+                    "Do not invent information."
+                )
+            },
+
+            {
+                "role": "user",
+                "content": prompt
+            }
+
+        ],
+
+        "max_completion_tokens": 1500
+
+    }
+
+    # --------------------------------------------------------
+    # SEND REQUEST TO GROQ API
+    # --------------------------------------------------------
+
+    try:
+
+        response = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=120
+        )
+
+        response.raise_for_status()
+
+        result = response.json()
+
+        answer = result["choices"][0]["message"]["content"]
+
+        if not answer:
+
+            return "Groq returned an empty answer. Please try again."
+
+        return answer.strip()
+
+    # --------------------------------------------------------
+    # ERROR HANDLING
+    # --------------------------------------------------------
+
+    except requests.exceptions.HTTPError:
+
+        try:
+
+            error_details = response.json()
+
+            error_message = error_details.get(
+                "error", {}
+            ).get(
+                "message",
+                response.text
+            )
+
+            return f"Groq API Error: {error_message}"
+
+        except Exception:
+
+            return f"Groq API HTTP Error: {response.status_code}"
+
+    except requests.exceptions.ConnectionError:
+
+        return (
+            "Unable to connect to Groq API. "
+            "Please check your internet connection."
+        )
+
+    except requests.exceptions.Timeout:
+
+        return "Groq API request timed out. Please try again."
+
+    except Exception as e:
+
+        return f"Error while communicating with Groq API: {e}"
+
+
+# ============================================================
+# FUNCTION 9: PROJECT FLOW
 # ============================================================
 
 def show_project_flow():
+
     st.markdown("""
-    ### Complete Project Flow
+### Complete Project Flow
 
-    ```text
-    PDF Upload
-        |
-        v
-    Extract Text from PDF
-        |
-        v
-    Split Text into Chunks
-        |
-        v
-    Convert Chunks into Embeddings
-        |
-        v
-    Store Embeddings in FAISS Vector Database
-        |
-        v
-    User Asks Question
-        |
-        v
-    Convert Question into Embedding
-        |
-        v
-    Search Similar Chunks
-        |
-        v
-    Prepare Context
-        |
-        v
-    Send Context + Question to LLM
-        |
-        v
-    Generate Final Answer
-    ```
-    """)
+```text
+PDF Upload
+    |
+    v
+Extract Text from PDF
+    |
+    v
+Split Text into Chunks
+    |
+    v
+Convert Chunks into Embeddings
+    |
+    v
+Store Embeddings in FAISS Vector Database
+    |
+    v
+User Asks Question
+    |
+    v
+Convert Question into Embedding
+    |
+    v
+Search Similar Chunks
+    |
+    v
+Prepare Context
+    |
+    v
+Send Context + Question to LLM
+    |
+    v
+Groq Cloud API / Ollama Local
+    |
+    v
+Generate Final Answer
+```
+""")
 
 
 # ============================================================
-# Streamlit Web Application
-# Author : Ankita Bhosale
-# Date   : 15/11/2026
+# CUSTOM BRANDING CSS
 # ============================================================
-
-st.set_page_config(
-    page_title="Ankita Bhosale | Intelligent Document QA System",
-    page_icon="📄",
-    layout="wide"
-)
-
-
-# ---------------- Custom Branding CSS ----------------
 
 st.markdown("""
 <style>
 
 /* Main Background */
+
 .stApp {
     background: linear-gradient(to right, #0f172a, #1e293b);
     color: white;
 }
 
 /* Main Title */
+
 .main-title {
     font-size: 42px;
     font-weight: bold;
@@ -307,6 +524,7 @@ st.markdown("""
 }
 
 /* Project Subtitle */
+
 .sub-title {
     font-size: 24px;
     font-weight: bold;
@@ -316,6 +534,7 @@ st.markdown("""
 }
 
 /* Branding Information Box */
+
 .brand-box {
     background: linear-gradient(to right, #1e3a8a, #2563eb);
     color: white;
@@ -328,17 +547,20 @@ st.markdown("""
 }
 
 /* Sidebar */
+
 section[data-testid="stSidebar"] {
     background-color: #111827;
     color: white;
 }
 
 /* Headers */
+
 h1, h2, h3 {
     color: #38bdf8 !important;
 }
 
 /* Buttons */
+
 .stButton > button {
     background-color: #2563eb;
     color: white;
@@ -354,28 +576,28 @@ h1, h2, h3 {
 }
 
 /* Text Input */
+
 .stTextInput input {
     background-color: #f8fafc;
     color: black;
 }
 
 /* Text Area */
+
 .stTextArea textarea {
     background-color: #f8fafc;
     color: black;
 }
 
 /* Success Message */
+
 .stSuccess {
     background-color: #14532d;
     color: white;
 }
 
-
-
-
-
 /* Metric Labels */
+
 [data-testid="stMetricLabel"] {
     color: #f8fafc !important;
     font-size: 16px !important;
@@ -383,6 +605,7 @@ h1, h2, h3 {
 }
 
 /* Metric Values */
+
 [data-testid="stMetricValue"] {
     color: #38bdf8 !important;
     font-size: 28px !important;
@@ -390,12 +613,14 @@ h1, h2, h3 {
 }
 
 /* File Uploader Label */
+
 [data-testid="stFileUploader"] label {
     color: #f8fafc !important;
     font-weight: bold !important;
 }
 
 /* Text Input Label */
+
 .stTextInput label {
     color: #f8fafc !important;
     font-size: 16px !important;
@@ -403,12 +628,14 @@ h1, h2, h3 {
 }
 
 /* Text Area Label */
+
 .stTextArea label {
     color: #f8fafc !important;
     font-weight: bold !important;
 }
 
 /* Subheaders */
+
 .stApp h1,
 .stApp h2,
 .stApp h3 {
@@ -416,6 +643,7 @@ h1, h2, h3 {
 }
 
 /* Normal Text */
+
 .stApp p,
 .stApp label,
 .stApp .stMarkdown {
@@ -423,19 +651,15 @@ h1, h2, h3 {
 }
 
 /* Input Text */
+
 .stTextInput input,
 .stTextArea textarea {
     background-color: #f8fafc !important;
     color: #111827 !important;
 }
 
-
-
-
-
-
-
 /* Footer */
+
 .footer {
     text-align: center;
     color: #cbd5e1;
@@ -443,16 +667,17 @@ h1, h2, h3 {
     margin-top: 40px;
 }
 
+/* Hide Toolbar */
+
 [data-testid="stToolbar"] {
     visibility: hidden;
 }
 
 #MainMenu, footer, header {
     visibility: hidden;
-
 }
 
-/* Generated Answer Text Visibility Fix */
+/* Generated Answer Visibility */
 
 div[data-testid="stAlert"] p {
     color: #14532d !important;
@@ -466,26 +691,13 @@ div[data-testid="stAlert"] {
     border-radius: 10px !important;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 </style>
 """, unsafe_allow_html=True)
 
 
-# ---------------- Header Section ----------------
+# ============================================================
+# HEADER SECTION
+# ============================================================
 
 st.markdown(
     '<div class="main-title">Ankita Bhosale</div>',
@@ -493,33 +705,77 @@ st.markdown(
 )
 
 st.markdown(
-    '<div class="sub-title">Intelligent Document Question Answering System using RAG and Large Language Models</div>',
+    '<div class="sub-title">'
+    'Intelligent Document Question Answering System '
+    'using RAG and Large Language Models'
+    '</div>',
     unsafe_allow_html=True
 )
 
 st.markdown("""
 <div class="brand-box">
-    <b>Author:</b> Ankita Bhosale<br><br>
-    <b>Date:</b> 15/11/2026<br><br>
-    <b>Technology:</b><br>
-    Python, Streamlit, PyPDF2, Sentence Transformers, FAISS, Ollama, Llama3<br><br>
-    <b>Tagline:</b><br>
-    Intelligent Document Question Answering System
+
+<b>Author:</b> Ankita Bhosale<br><br>
+
+<b>Date:</b> 15/11/2026<br><br>
+
+<b>Technology:</b><br>
+
+Python, Streamlit, PyPDF2, Sentence Transformers,
+FAISS, Ollama, Llama3, Groq API<br><br>
+
+<b>Tagline:</b><br>
+
+Intelligent Document Question Answering System
+
 </div>
 """, unsafe_allow_html=True)
 
 
-# ---------------- Sidebar Section ----------------
+# ============================================================
+# SIDEBAR SECTION
+# ============================================================
 
 with st.sidebar:
+
     st.header("📘 Project Information")
 
     st.write("""
-    This project demonstrates a complete RAG-based PDF Question Answering System.
+    This project demonstrates a complete RAG-based
+    PDF Question Answering System.
     """)
 
+    # GROQ IS DEFAULT PROVIDER
+
+    st.subheader("🤖 Select LLM Provider")
+
+    llm_provider = st.selectbox(
+        "Choose Answer Generation Model",
+        [
+            "Groq API (Cloud)",
+            "Ollama (Local)"
+        ],
+        index=0
+    )
+
+    if llm_provider == "Groq API (Cloud)":
+
+        st.success(
+            "Using Groq Cloud API. "
+            "Ollama installation is not required."
+        )
+
+    else:
+
+        st.info(
+            "Using local Ollama Llama 3.2:1b model."
+        )
+
+    st.divider()
+
     st.subheader("Technologies Used")
-    st.write("""
+
+    st.markdown("""
     - Python
     - Streamlit
     - PyPDF2
@@ -527,10 +783,12 @@ with st.sidebar:
     - FAISS
     - Ollama
     - Llama3
+    - Groq API
     """)
 
     st.subheader("Concepts Covered")
-    st.write("""
+
+    st.markdown("""
     - PDF Processing
     - Text Chunking
     - Embeddings
@@ -541,11 +799,26 @@ with st.sidebar:
     - Prompt Engineering
     """)
 
-    st.subheader("Ollama Command")
-    st.code("ollama run llama3.2:1b")
+    st.subheader("LLM Information")
+
+    if llm_provider == "Groq API (Cloud)":
+
+        st.write("Model: GPT-OSS 120B")
+
+        st.write("Provider: Groq Cloud")
+
+    else:
+
+        st.write("Model: Llama 3.2:1b")
+
+        st.write("Provider: Ollama Local")
+
+        st.code("ollama run llama3.2:1b")
 
 
-# ---------------- Main Application ----------------
+# ============================================================
+# MAIN APPLICATION
+# ============================================================
 
 tab1, tab2, tab3 = st.tabs([
     "Upload PDF",
@@ -554,7 +827,12 @@ tab1, tab2, tab3 = st.tabs([
 ])
 
 
+# ============================================================
+# TAB 1: UPLOAD PDF AND QUESTION ANSWERING
+# ============================================================
+
 with tab1:
+
     st.header("Upload PDF Document")
 
     uploaded_file = st.file_uploader(
@@ -563,18 +841,25 @@ with tab1:
     )
 
     if uploaded_file is not None:
+
         st.success("PDF uploaded successfully!")
 
         with st.spinner("Loading embedding model..."):
+
             embedding_model = load_embedding_model()
 
         with st.spinner("Extracting text from PDF..."):
+
             pdf_text = extract_text_from_pdf(uploaded_file)
 
-        if pdf_text.strip() == "":
-            st.error("No readable text found in the uploaded PDF.")
+        if not pdf_text.strip():
+
+            st.error(
+                "No readable text found in the uploaded PDF."
+            )
 
         else:
+
             st.subheader("Extracted Text Preview")
 
             st.text_area(
@@ -584,98 +869,207 @@ with tab1:
             )
 
             with st.spinner("Splitting text into chunks..."):
+
                 chunks = split_text_into_chunks(pdf_text)
 
-            col1, col2, col3 = st.columns(3)
+            if not chunks:
 
-            with col1:
-                st.metric("Total Characters", len(pdf_text))
+                st.error("No valid text chunks were created.")
 
-            with col2:
-                st.metric("Total Chunks", len(chunks))
+            else:
 
-            with col3:
-                st.metric("Chunk Size", "500 chars")
+                col1, col2, col3 = st.columns(3)
 
-            with st.spinner("Creating embeddings and FAISS vector database..."):
-                index, embeddings = create_vector_database(
-                    chunks,
-                    embedding_model
-                )
+                with col1:
 
-            st.success("Vector database created successfully!")
-
-            st.subheader("Ask Question from Uploaded PDF")
-
-            question = st.text_input("Enter your question")
-
-            if question.strip():
-                with st.spinner("Searching relevant content from PDF..."):
-                    relevant_chunks = search_relevant_chunks(
-                        question,
-                        chunks,
-                        index,
-                        embedding_model,
-                        top_k=3
+                    st.metric(
+                        "Total Characters",
+                        len(pdf_text)
                     )
 
-                context = "\n\n".join(relevant_chunks)
+                with col2:
 
-                st.subheader("Retrieved Relevant Context")
+                    st.metric(
+                        "Total Chunks",
+                        len(chunks)
+                    )
 
-                with st.expander("Click here to view retrieved context"):
-                    st.write(context)
-                    
+                with col3:
 
-                with st.spinner("Generating answer using local LLM..."):
-                    answer = ask_llm(question, context)
+                    st.metric(
+                        "Chunk Size",
+                        "500 chars"
+                    )
 
-                st.subheader("Generated Answer")
-                st.success(answer)
+                with st.spinner(
+                    "Creating embeddings and FAISS vector database..."
+                ):
 
+                    index, embeddings = create_vector_database(
+                        chunks,
+                        embedding_model
+                    )
+
+                st.success(
+                    "Vector database created successfully!"
+                )
+
+                st.subheader("Ask Question from Uploaded PDF")
+
+                question = st.text_input(
+                    "Enter your question",
+                    placeholder="Type your question about the uploaded PDF..."
+                )
+
+                if question.strip():
+
+                    with st.spinner(
+                        "Searching relevant content from PDF..."
+                    ):
+
+                        relevant_chunks = search_relevant_chunks(
+                            question,
+                            chunks,
+                            index,
+                            embedding_model,
+                            top_k=3
+                        )
+
+                    context = "\n\n".join(relevant_chunks)
+
+                    st.subheader("Retrieved Relevant Context")
+
+                    with st.expander(
+                        "Click here to view retrieved context"
+                    ):
+
+                        st.write(context)
+
+                    # ============================================
+                    # SELECTED LLM PROVIDER
+                    # ============================================
+
+                    if llm_provider == "Groq API (Cloud)":
+
+                        with st.spinner(
+                            "Generating answer using Groq Cloud API..."
+                        ):
+
+                            answer = ask_groq(
+                                question,
+                                context
+                            )
+
+                    else:
+
+                        with st.spinner(
+                            "Generating answer using local Ollama LLM..."
+                        ):
+
+                            answer = ask_llm(
+                                question,
+                                context
+                            )
+
+                    # ============================================
+                    # DISPLAY GENERATED ANSWER
+                    # ============================================
+
+                    st.subheader("Generated Answer")
+
+                    st.success(answer)
+
+
+# ============================================================
+# TAB 2: PROJECT FLOW
+# ============================================================
 
 with tab2:
+
     st.header("RAG Architecture Flow")
+
     show_project_flow()
 
 
+# ============================================================
+# TAB 3: TECHNICAL CONCEPTS
+# ============================================================
+
 with tab3:
+
     st.header("Technical Concepts Used")
 
     st.markdown("""
-    ### 1. PDF Processing
-    PyPDF2 is used to extract text from PDF pages.
 
-    ### 2. Text Chunking
-    Large PDF text is divided into smaller overlapping chunks.
+### 1. PDF Processing
 
-    ### 3. Embeddings
-    Sentence Transformers convert text chunks into numerical vectors.
+PyPDF2 is used to extract text from PDF pages.
 
-    ### 4. Vector Database
-    FAISS stores embeddings and performs fast similarity search.
+### 2. Text Chunking
 
-    ### 5. Semantic Search
-    User question is converted into embedding and matched with PDF chunks.
+Large PDF text is divided into smaller overlapping chunks.
 
-    ### 6. RAG
-    Retrieval Augmented Generation retrieves relevant context before generating answer.
+### 3. Embeddings
 
-    ### 7. LLM
-    Llama3 running locally through Ollama generates final response.
+Sentence Transformers convert text chunks into numerical vectors.
 
-    ### 8. Prompt Engineering
-    Context and question are combined into a structured prompt.
-    """)
+### 4. Vector Database
+
+FAISS stores embeddings and performs fast similarity search.
+
+### 5. Semantic Search
+
+User question is converted into embedding and matched with PDF chunks.
+
+### 6. RAG
+
+Retrieval Augmented Generation retrieves relevant context
+before generating the answer.
+
+### 7. LLM
+
+The system supports Groq Cloud GPT-OSS 120B
+and local Ollama Llama 3.2:1b.
+
+### 8. Prompt Engineering
+
+Context and question are combined into a structured prompt.
+
+### 9. Multiple LLM Providers
+
+The system supports cloud-based answer generation
+using Groq API and local answer generation using Ollama.
+
+""")
 
 
-# ---------------- Footer Section ----------------
+# ============================================================
+# FOOTER SECTION
+# ============================================================
 
-st.markdown("""
-<div class="footer">
-    <hr>
-    <b>Ankita Bhosale</b><br>
-    Intelligent Document Question Answering System<br>
-    Project developed by Ankita Bhosale | Date: 15/11/2026
+st.markdown(
+"""
+<div style="
+    text-align: center;
+    padding: 25px;
+    margin-top: 30px;
+    background: linear-gradient(to right, #1e3a8a, #2563eb);
+    border-top: 3px solid #38bdf8;
+    border-radius: 12px;
+    color: white;
+">
+
+<h3 style="color: #38bdf8;">Ankita Bhosale</h3>
+
+<p style="color: white;">
+Intelligent Document Question Answering System
+</p>
+
+<p style="color: #cbd5e1;">
+Project developed by Ankita Bhosale | Date: 15/11/2026
+</p>
+
 </div>
-""", unsafe_allow_html=True)
+""",
+unsafe_allow_html=True
+)
